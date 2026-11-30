@@ -3,21 +3,18 @@ package db
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"strconv"
 	"time"
 )
 
 type Job struct {
-	ID                   string    `json:"id"`
-	SolanaJobID          string    `json:"solana_job_id"`
-	ClientID             string    `json:"client_id"`
-	Title                string    `json:"title"`
-	Description          string    `json:"description"`
-	BudgetLamports       string    `json:"budget_lamports"`
-	FundedAmountLamports string    `json:"funded_amount_lamports"`
-	Funded               bool      `json:"funded"`
-	CreatedAt            time.Time `json:"created_at"`
+	ID             string    `json:"id"`
+	SolanaJobID    string    `json:"solana_job_id"`
+	ClientID       string    `json:"client_id"`
+	Title          string    `json:"title"`
+	Description    string    `json:"description"`
+	BudgetLamports string    `json:"budget_lamports"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 type Application struct {
@@ -42,7 +39,6 @@ type FreelancerApplication struct {
 	JobTitle       string    `json:"job_title"`
 	Description    string    `json:"description"`
 	BudgetLamports string    `json:"budget_lamports"`
-	Funded         bool      `json:"funded"`
 	AppliedAt      time.Time `json:"applied_at"`
 }
 
@@ -78,8 +74,6 @@ func CreateJob(
 			created_at
 	`
 
-
-
 	var job Job
 	err = tx.QueryRowContext(
 		ctx,
@@ -101,33 +95,11 @@ func CreateJob(
 		return Job{}, err
 	}
 
-	// Create the budget row now. NULL means escrow funds have not arrived yet.
-	const insertEscrowBudget = `
-		INSERT INTO job_escrows (
-			job_id,
-			budget_lamports,
-			funded_amount_lamports
-		)
-		VALUES ($1, $2, NULL)
-	`
-
-	_, err = tx.ExecContext(
-		ctx,
-		insertEscrowBudget,
-		job.ID,
-		budgetLamports,
-	)
-	if err != nil {
-		return Job{}, err
-	}
-
 	if err := tx.Commit(); err != nil {
 		return Job{}, err
 	}
 
 	job.BudgetLamports = strconv.FormatInt(budgetLamports, 10)
-	job.FundedAmountLamports = ""
-	job.Funded = false
 
 	return job, nil
 }
@@ -142,11 +114,8 @@ func ListJobs(ctx context.Context, conn *sql.DB) ([]Job, error) {
 			j.title,
 			j.description,
 			j.budget_lamports::text,
-			COALESCE(e.funded_amount_lamports::text, ''),
-			(e.job_id IS NOT NULL),
 			j.created_at
 		FROM jobs j
-		LEFT JOIN job_escrows e ON e.job_id = j.id
 		ORDER BY j.created_at DESC
 	`
 
@@ -168,8 +137,6 @@ func ListJobs(ctx context.Context, conn *sql.DB) ([]Job, error) {
 			&job.Title,
 			&job.Description,
 			&job.BudgetLamports,
-			&job.FundedAmountLamports,
-			&job.Funded,
 			&job.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -199,11 +166,8 @@ func GetJobByID(
 			j.title,
 			j.description,
 			j.budget_lamports::text,
-			COALESCE(e.funded_amount_lamports::text, ''),
-			(e.job_id IS NOT NULL),
 			j.created_at
 		FROM jobs j
-		LEFT JOIN job_escrows e ON e.job_id = j.id
 		WHERE j.id = $1
 	`
 
@@ -215,8 +179,6 @@ func GetJobByID(
 		&job.Title,
 		&job.Description,
 		&job.BudgetLamports,
-		&job.FundedAmountLamports,
-		&job.Funded,
 		&job.CreatedAt,
 	)
 	if err != nil {
@@ -355,11 +317,9 @@ func ListApplicationsByFreelancer(
 			j.title,
 			j.description,
 			j.budget_lamports::text,
-			(e.job_id IS NOT NULL),
 			a.created_at
 		FROM applications a
 		JOIN jobs j ON j.id = a.job_id
-		LEFT JOIN job_escrows e ON e.job_id = j.id
 		WHERE a.freelancer_id = $1
 		ORDER BY a.created_at DESC
 	`
@@ -381,7 +341,6 @@ func ListApplicationsByFreelancer(
 			&application.JobTitle,
 			&application.Description,
 			&application.BudgetLamports,
-			&application.Funded,
 			&application.AppliedAt,
 		); err != nil {
 			return nil, err
@@ -411,11 +370,8 @@ func ListJobsByClient(
 			j.title,
 			j.description,
 			j.budget_lamports::text,
-			COALESCE(e.funded_amount_lamports::text, ''),
-			(e.job_id IS NOT NULL),
 			j.created_at
 		FROM jobs j
-		LEFT JOIN job_escrows e ON e.job_id = j.id
 		WHERE j.client_id = $1
 		ORDER BY j.created_at DESC
 	`
@@ -438,8 +394,6 @@ func ListJobsByClient(
 			&job.Title,
 			&job.Description,
 			&job.BudgetLamports,
-			&job.FundedAmountLamports,
-			&job.Funded,
 			&job.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -455,8 +409,8 @@ func ListJobsByClient(
 	return jobs, nil
 }
 
-// RecordEscrowFunding should be called only after the transaction has been
-// verified on chain and its amount has been checked against the job budget.
+// RecordEscrowFunding should be called only after funding has been verified on chain.
+// It creates a funded_jobs row only when a real funded amount is known.
 func RecordEscrowFunding(
 	ctx context.Context,
 	conn *sql.DB,
@@ -469,10 +423,9 @@ func RecordEscrowFunding(
 
 	result, err := conn.ExecContext(
 		ctx,
-		`UPDATE job_escrows
-		 SET funded_amount_lamports = $2
-		 WHERE job_id = $1
-		   AND funded_amount_lamports IS NULL`,
+		`INSERT INTO funded_jobs (job_id, funded_amount_lamports)
+		 VALUES ($1, $2)
+		 ON CONFLICT (job_id) DO NOTHING`,
 		jobID,
 		fundedAmountLamports,
 	)
@@ -485,7 +438,7 @@ func RecordEscrowFunding(
 		return err
 	}
 	if rowsUpdated != 1 {
-		return fmt.Errorf("job escrow row not found or already funded")
+		return ErrJobAlreadyFunded
 	}
 
 	return nil

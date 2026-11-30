@@ -44,7 +44,16 @@ CREATE TABLE IF NOT EXISTS jobs (
     client_id UUID NOT NULL REFERENCES clients(id),
     title VARCHAR(200) NOT NULL,
     description TEXT NOT NULL,
+    budget_lamports BIGINT NOT NULL CHECK (budget_lamports > 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+
+-- A row exists only after funding has been confirmed on chain.
+CREATE TABLE IF NOT EXISTS funded_jobs (
+    job_id UUID PRIMARY KEY REFERENCES jobs(id),
+    funded_amount_lamports BIGINT NOT NULL CHECK (funded_amount_lamports > 0),
+    funded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 
