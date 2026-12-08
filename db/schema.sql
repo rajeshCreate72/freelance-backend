@@ -36,6 +36,16 @@ CREATE TABLE IF NOT EXISTS freelancers (
 );
 
 
+-- Wallets proven by signing a one-time challenge for an authenticated account.
+CREATE TABLE IF NOT EXISTS account_wallets (
+    account_id UUID NOT NULL,
+    role user_role NOT NULL,
+    wallet_address TEXT NOT NULL UNIQUE,
+    linked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (account_id, role)
+);
+
+
 -- Jobs belong to the client who created them.
 -- id is the backend UUID; solana_job_id is the generated Solana u64 value.
 CREATE TABLE IF NOT EXISTS jobs (
@@ -63,6 +73,7 @@ CREATE TABLE IF NOT EXISTS applications (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     job_id UUID NOT NULL REFERENCES jobs(id),
     freelancer_id UUID NOT NULL REFERENCES freelancers(id),
+    assigned_ty BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT applications_job_freelancer_unique
         UNIQUE (job_id, freelancer_id)

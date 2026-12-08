@@ -7,10 +7,10 @@ import (
 )
 
 type Assignment struct {
-	JobID string `json:"job_id"`
-	FreelancerID string `json:"freelancer_id"`
-	Status string `json:"status"`
-	UpdatedAt time.Time `json:"updated_at"`
+	JobID        string    `json:"job_id"`
+	FreelancerID string    `json:"freelancer_id"`
+	Status       string    `json:"status"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // AssignFreelancer selects an applicant for a job.
@@ -79,6 +79,35 @@ func AssignFreelancer(
 			return Assignment{}, ErrJobAlreadyAssigned
 		}
 		return Assignment{}, err
+	}
+
+	// Keep the application flag in sync with the exact (job_id, freelancer_id)
+	// pair selected in job_assignments. Clear stale flags for this job first.
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE applications SET assigned_ty = FALSE WHERE job_id = $1`,
+		jobID,
+	); err != nil {
+		return Assignment{}, err
+	}
+	result, err := tx.ExecContext(ctx, `
+		UPDATE applications AS a
+		SET assigned_ty = TRUE
+		FROM job_assignments AS ja
+		WHERE ja.job_id = $1
+		  AND ja.freelancer_id = $2
+		  AND a.job_id = ja.job_id
+		  AND a.freelancer_id = ja.freelancer_id
+	`, jobID, freelancerID)
+	if err != nil {
+		return Assignment{}, err
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return Assignment{}, err
+	}
+	if updated != 1 {
+		return Assignment{}, ErrJobApplicationNotFound
 	}
 
 	if err := tx.Commit(); err != nil {

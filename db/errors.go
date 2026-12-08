@@ -28,6 +28,7 @@ var ErrJobAlreadyFunded = errors.New("job funding has already been recorded")
 var ErrInvalidRefreshToken = errors.New("invalid or expired refresh token")
 
 var ErrInvalidWalletNonce = errors.New("invalid, expired, or already used wallet nonce")
+var ErrWalletAlreadyLinked = errors.New("wallet is already linked to another account")
 
 var ErrFundedAmountPositive = errors.New("funded amount must be positive")
 

@@ -166,7 +166,21 @@ DB_USER=
 DB_PASSWORD=your_password
 DB_NAME=
 JWT_SECRET=your_jwt_secret
+SOLANA_RPC_URL=https://api.devnet.solana.com
+SOLANA_PROGRAM_ID=HfXLi5zKpUUUuNfRiX5mC7YWURacwGFabfY27sd89DMq
 ```
+
+Escrow funding checks require `SOLANA_RPC_URL` and `SOLANA_PROGRAM_ID`. The
+backend verifies wallet ownership with `POST /wallet/nonce` followed by
+`POST /wallet/verify`. After the client funds the selected freelancer's escrow,
+the client calls `POST /jobs/{job_id}/escrow/verify-funding`; the backend derives
+the canonical PDA, checks the job, budget, linked wallets, and on-chain status,
+then records the RPC-confirmed funding in `funded_jobs`. The freelancer
+acceptance endpoint performs the same RPC validation before updating the
+assignment.
+
+Apply database migrations, including `db/migrations/20261206_account_wallets.sql`,
+before using wallet linking.
 ## Running Locally
 
 ### 1. Clone the repository

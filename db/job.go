@@ -8,13 +8,23 @@ import (
 )
 
 type Job struct {
-	ID             string    `json:"id"`
-	SolanaJobID    string    `json:"solana_job_id"`
-	ClientID       string    `json:"client_id"`
-	Title          string    `json:"title"`
-	Description    string    `json:"description"`
-	BudgetLamports string    `json:"budget_lamports"`
-	CreatedAt      time.Time `json:"created_at"`
+	ID               string    `json:"id"`
+	SolanaJobID      string    `json:"solana_job_id"`
+	ClientID         string    `json:"client_id"`
+	Title            string    `json:"title"`
+	Description      string    `json:"description"`
+	BudgetLamports   string    `json:"budget_lamports"`
+	CreatedAt        time.Time `json:"created_at"`
+	AssignmentStatus string    `json:"assignment_status,omitempty"`
+}
+
+// JobEscrowContext contains the verified parties and terms needed to derive
+// and validate this job's escrow PDA.
+type JobEscrowContext struct {
+	Job
+	FreelancerID     string
+	ClientWallet     string
+	FreelancerWallet string
 }
 
 type Application struct {
@@ -26,20 +36,24 @@ type Application struct {
 
 // JobApplication contains applicant details shown to the job's owner.
 type JobApplication struct {
-	ID                 string    `json:"id"`
-	JobID              string    `json:"job_id"`
-	FreelancerID       string    `json:"freelancer_id"`
-	FreelancerUsername string    `json:"freelancer_username"`
-	CreatedAt          time.Time `json:"created_at"`
+	ID                      string    `json:"id"`
+	JobID                   string    `json:"job_id"`
+	FreelancerID            string    `json:"freelancer_id"`
+	FreelancerUsername      string    `json:"freelancer_username"`
+	FreelancerWalletAddress string    `json:"freelancer_wallet_address,omitempty"`
+	CreatedAt               time.Time `json:"created_at"`
+	AssignmentStatus        string    `json:"assignment_status,omitempty"`
 }
 
 type FreelancerApplication struct {
-	ID             string    `json:"id"`
-	JobID          string    `json:"job_id"`
-	JobTitle       string    `json:"job_title"`
-	Description    string    `json:"description"`
-	BudgetLamports string    `json:"budget_lamports"`
-	AppliedAt      time.Time `json:"applied_at"`
+	ID               string    `json:"id"`
+	JobID            string    `json:"job_id"`
+	JobTitle         string    `json:"job_title"`
+	Description      string    `json:"description"`
+	BudgetLamports   string    `json:"budget_lamports"`
+	AppliedAt        time.Time `json:"applied_at"`
+	AssignedToYou    bool      `json:"assigned_ty"`
+	AssignmentStatus string    `json:"assignment_status,omitempty"`
 }
 
 func CreateJob(
@@ -188,6 +202,50 @@ func GetJobByID(
 	return job, nil
 }
 
+// GetJobEscrowContext returns a job's selected freelancer and their linked
+// wallet addresses. Escrow checks require both parties to have verified wallets.
+func GetJobEscrowContext(
+	ctx context.Context,
+	conn *sql.DB,
+	jobID string,
+) (JobEscrowContext, error) {
+	const query = `
+		SELECT
+			j.id::text,
+			j.solana_job_id::text,
+			j.client_id::text,
+			j.title,
+			j.description,
+			j.budget_lamports::text,
+			j.created_at,
+			ja.freelancer_id::text,
+			cw.wallet_address,
+			fw.wallet_address
+		FROM jobs AS j
+		JOIN job_assignments AS ja ON ja.job_id = j.id
+		JOIN account_wallets AS cw
+		  ON cw.account_id = j.client_id AND cw.role = 'client'
+		JOIN account_wallets AS fw
+		  ON fw.account_id = ja.freelancer_id AND fw.role = 'freelancer'
+		WHERE j.id = $1
+	`
+
+	var result JobEscrowContext
+	err := conn.QueryRowContext(ctx, query, jobID).Scan(
+		&result.ID,
+		&result.SolanaJobID,
+		&result.ClientID,
+		&result.Title,
+		&result.Description,
+		&result.BudgetLamports,
+		&result.CreatedAt,
+		&result.FreelancerID,
+		&result.ClientWallet,
+		&result.FreelancerWallet,
+	)
+	return result, err
+}
+
 func CreateApplication(
 	ctx context.Context,
 	conn *sql.DB,
@@ -266,9 +324,17 @@ func ListApplicationsForClientJob(
 			a.job_id::text,
 			a.freelancer_id::text,
 			f.username,
-			a.created_at
+			COALESCE(aw.wallet_address, ''),
+			a.created_at,
+			COALESCE(assignment_status.name, '')
 		FROM applications a
 		JOIN freelancers f ON f.id = a.freelancer_id
+		LEFT JOIN account_wallets AS aw
+		  ON aw.account_id = a.freelancer_id AND aw.role = 'freelancer'
+		LEFT JOIN job_assignments AS ja
+		  ON ja.job_id = a.job_id AND ja.freelancer_id = a.freelancer_id
+		LEFT JOIN assignment_statuses AS assignment_status
+		  ON assignment_status.id = ja.status_id
 		WHERE a.job_id = $1
 		ORDER BY a.created_at DESC
 	`
@@ -289,7 +355,9 @@ func ListApplicationsForClientJob(
 			&application.JobID,
 			&application.FreelancerID,
 			&application.FreelancerUsername,
+			&application.FreelancerWalletAddress,
 			&application.CreatedAt,
+			&application.AssignmentStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -317,9 +385,15 @@ func ListApplicationsByFreelancer(
 			j.title,
 			j.description,
 			j.budget_lamports::text,
-			a.created_at
+			a.created_at,
+			(a.assigned_ty AND ja.job_id IS NOT NULL) AS assigned_ty,
+			COALESCE(assignment_status.name, '')
 		FROM applications a
 		JOIN jobs j ON j.id = a.job_id
+		LEFT JOIN job_assignments AS ja
+		  ON ja.job_id = a.job_id AND ja.freelancer_id = a.freelancer_id
+		LEFT JOIN assignment_statuses AS assignment_status
+		  ON assignment_status.id = ja.status_id
 		WHERE a.freelancer_id = $1
 		ORDER BY a.created_at DESC
 	`
@@ -342,6 +416,8 @@ func ListApplicationsByFreelancer(
 			&application.Description,
 			&application.BudgetLamports,
 			&application.AppliedAt,
+			&application.AssignedToYou,
+			&application.AssignmentStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -370,8 +446,12 @@ func ListJobsByClient(
 			j.title,
 			j.description,
 			j.budget_lamports::text,
-			j.created_at
+			j.created_at,
+			COALESCE(assignment_status.name, '')
 		FROM jobs j
+		LEFT JOIN job_assignments AS ja ON ja.job_id = j.id
+		LEFT JOIN assignment_statuses AS assignment_status
+		  ON assignment_status.id = ja.status_id
 		WHERE j.client_id = $1
 		ORDER BY j.created_at DESC
 	`
@@ -395,6 +475,7 @@ func ListJobsByClient(
 			&job.Description,
 			&job.BudgetLamports,
 			&job.CreatedAt,
+			&job.AssignmentStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -425,7 +506,9 @@ func RecordEscrowFunding(
 		ctx,
 		`INSERT INTO funded_jobs (job_id, funded_amount_lamports)
 		 VALUES ($1, $2)
-		 ON CONFLICT (job_id) DO NOTHING`,
+		 ON CONFLICT (job_id) DO UPDATE
+		 SET funded_amount_lamports = EXCLUDED.funded_amount_lamports
+		 WHERE funded_jobs.funded_amount_lamports = EXCLUDED.funded_amount_lamports`,
 		jobID,
 		fundedAmountLamports,
 	)

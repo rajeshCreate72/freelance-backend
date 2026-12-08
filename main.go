@@ -3,6 +3,7 @@ package main
 import (
 	"freelance-backend/db"
 	"freelance-backend/handlers"
+	"freelance-backend/internal/solana"
 	"freelance-backend/middleware"
 	"log"
 	"net/http"
@@ -23,6 +24,17 @@ func main() {
 	defer conn.Close()
 
 	log.Println("Connected to PostgreSQL")
+
+	var solanaClient *solana.Client
+	configuredSolanaClient, err := solana.NewClient(solana.Config{
+		RPCURL:    os.Getenv("SOLANA_RPC_URL"),
+		ProgramID: os.Getenv("SOLANA_PROGRAM_ID"),
+	})
+	if err != nil {
+		log.Printf("Solana escrow verification is unavailable: %v", err)
+	} else {
+		solanaClient = configuredSolanaClient
+	}
 
 	jwtSecret := []byte(os.Getenv("JWT_SECRET"))
 	if len(jwtSecret) == 0 {
@@ -86,6 +98,10 @@ func main() {
 		"POST /wallet/nonce",
 		auth(handlers.CreateWalletNonce(conn)),
 	)
+	http.Handle(
+		"POST /wallet/verify",
+		auth(handlers.VerifyWalletSignature(conn)),
+	)
 
 	// Client routes
 	// Authentication is required.
@@ -109,6 +125,11 @@ func main() {
 	http.Handle(
 		"POST /jobs/{job_id}/assignments",
 		auth(middleware.RequireRole("client")(handlers.AssignFreelancer(conn))),
+	)
+
+	http.Handle(
+		"POST /jobs/{job_id}/escrow/verify-funding",
+		auth(middleware.RequireRole("client")(handlers.VerifyEscrowFunding(conn, solanaClient))),
 	)
 
 	http.Handle(
@@ -143,7 +164,7 @@ func main() {
 
 	http.Handle(
 		"POST /jobs/{job_id}/assignment/accept",
-		auth(middleware.RequireRole("freelancer")(handlers.AcceptAssignment(conn))),
+		auth(middleware.RequireRole("freelancer")(handlers.AcceptAssignment(conn, solanaClient))),
 	)
 
 	// Start server

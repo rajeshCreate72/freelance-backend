@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"freelance-backend/db"
+	"freelance-backend/internal/solana"
 	"freelance-backend/middleware"
 	"net/http"
 	"strings"
@@ -77,7 +78,7 @@ func AssignFreelancer(conn *sql.DB) http.HandlerFunc {
 
 // AcceptAssignment handles POST /jobs/{job_id}/assignment/accept
 // Only the selected freelancer can be able to accept.
-func AcceptAssignment(conn *sql.DB) http.HandlerFunc {
+func AcceptAssignment(conn *sql.DB, solanaClient *solana.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		role, ok := middleware.Role(r)
 		if !ok || role != "freelancer" {
@@ -94,6 +95,36 @@ func AcceptAssignment(conn *sql.DB) http.HandlerFunc {
 		jobID := r.PathValue("job_id")
 		if !uuidPattern.MatchString(jobID) {
 			http.Error(w, "Invalid Job id passed through endpoint", http.StatusBadRequest)
+			return
+		}
+		if solanaClient == nil {
+			http.Error(w, "Solana RPC verification is not configured", http.StatusServiceUnavailable)
+			return
+		}
+
+		job, _, state, err := verifyJobEscrow(r, conn, solanaClient, jobID, freelancerID, role)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "Job assignment or verified wallet is missing", http.StatusConflict)
+			return
+		}
+		if errors.Is(err, errEscrowAccessDenied) {
+			http.Error(w, "Only the selected freelancer can accept this job", http.StatusForbidden)
+			return
+		}
+		if err != nil {
+			if errors.Is(err, solana.ErrEscrowTermsMismatch) {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			http.Error(w, "Could not verify escrow with Solana RPC", http.StatusBadGateway)
+			return
+		}
+		if err := recordVerifiedFunding(r, conn, job, state); err != nil {
+			if errors.Is(err, errEscrowNotFunded) {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			http.Error(w, "Could not save verified funding state", http.StatusInternalServerError)
 			return
 		}
 
