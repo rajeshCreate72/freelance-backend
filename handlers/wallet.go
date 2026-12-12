@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"freelance-backend/db"
 	"freelance-backend/middleware"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -57,6 +58,7 @@ func CreateWalletNonce(conn *sql.DB) http.HandlerFunc {
 		// 32 random bytes make the nonce hard to guess.
 		randomBytes := make([]byte, 32)
 		if _, err := rand.Read(randomBytes); err != nil {
+			log.Printf("wallet nonce: secure random generation failed: %v", err)
 			http.Error(w, "Could not create wallet nonce", http.StatusInternalServerError)
 			return
 		}
@@ -72,6 +74,7 @@ func CreateWalletNonce(conn *sql.DB) http.HandlerFunc {
 			nonce,
 			expiresAt,
 		); err != nil {
+			log.Printf("wallet nonce: database insert failed (role=%s): %v", role, err)
 			http.Error(w, "Could not save wallet nonce", http.StatusInternalServerError)
 			return
 		}
