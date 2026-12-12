@@ -8,14 +8,16 @@ import (
 )
 
 type Job struct {
-	ID               string    `json:"id"`
-	SolanaJobID      string    `json:"solana_job_id"`
-	ClientID         string    `json:"client_id"`
-	Title            string    `json:"title"`
-	Description      string    `json:"description"`
-	BudgetLamports   string    `json:"budget_lamports"`
-	CreatedAt        time.Time `json:"created_at"`
-	AssignmentStatus string    `json:"assignment_status,omitempty"`
+	ID                      string    `json:"id"`
+	SolanaJobID             string    `json:"solana_job_id"`
+	ClientID                string    `json:"client_id"`
+	Title                   string    `json:"title"`
+	Description             string    `json:"description"`
+	BudgetLamports          string    `json:"budget_lamports"`
+	CreatedAt               time.Time `json:"created_at"`
+	AssignmentStatus        string    `json:"assignment_status,omitempty"`
+	Funded                  bool      `json:"funded"`
+	FreelancerWalletAddress string    `json:"freelancer_wallet_address,omitempty"`
 }
 
 // JobEscrowContext contains the verified parties and terms needed to derive
@@ -54,6 +56,7 @@ type FreelancerApplication struct {
 	AppliedAt        time.Time `json:"applied_at"`
 	AssignedToYou    bool      `json:"assigned_ty"`
 	AssignmentStatus string    `json:"assignment_status,omitempty"`
+	Funded           bool      `json:"funded"`
 }
 
 func CreateJob(
@@ -387,7 +390,8 @@ func ListApplicationsByFreelancer(
 			j.budget_lamports::text,
 			a.created_at,
 			(a.assigned_ty AND ja.job_id IS NOT NULL) AS assigned_ty,
-			COALESCE(assignment_status.name, '')
+			COALESCE(assignment_status.name, ''),
+			EXISTS (SELECT 1 FROM funded_jobs fj WHERE fj.job_id = j.id)
 		FROM applications a
 		JOIN jobs j ON j.id = a.job_id
 		LEFT JOIN job_assignments AS ja
@@ -418,6 +422,7 @@ func ListApplicationsByFreelancer(
 			&application.AppliedAt,
 			&application.AssignedToYou,
 			&application.AssignmentStatus,
+			&application.Funded,
 		); err != nil {
 			return nil, err
 		}
@@ -447,11 +452,15 @@ func ListJobsByClient(
 			j.description,
 			j.budget_lamports::text,
 			j.created_at,
-			COALESCE(assignment_status.name, '')
+			COALESCE(assignment_status.name, ''),
+			EXISTS (SELECT 1 FROM funded_jobs fj WHERE fj.job_id = j.id),
+			COALESCE(fw.wallet_address, '')
 		FROM jobs j
 		LEFT JOIN job_assignments AS ja ON ja.job_id = j.id
 		LEFT JOIN assignment_statuses AS assignment_status
 		  ON assignment_status.id = ja.status_id
+		LEFT JOIN account_wallets AS fw
+		  ON fw.account_id = ja.freelancer_id AND fw.role = 'freelancer'
 		WHERE j.client_id = $1
 		ORDER BY j.created_at DESC
 	`
@@ -476,6 +485,8 @@ func ListJobsByClient(
 			&job.BudgetLamports,
 			&job.CreatedAt,
 			&job.AssignmentStatus,
+			&job.Funded,
+			&job.FreelancerWalletAddress,
 		); err != nil {
 			return nil, err
 		}
