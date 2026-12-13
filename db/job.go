@@ -20,6 +20,21 @@ type Job struct {
 	FreelancerWalletAddress string    `json:"freelancer_wallet_address,omitempty"`
 }
 
+// ClientJob is the response shape for GET /clients/me/jobs. Nullable fields
+// remain present so every job object has the same keys.
+type ClientJob struct {
+	ID                      string    `json:"id"`
+	SolanaJobID             string    `json:"solana_job_id"`
+	ClientID                string    `json:"client_id"`
+	Title                   string    `json:"title"`
+	Description             string    `json:"description"`
+	BudgetLamports          string    `json:"budget_lamports"`
+	CreatedAt               time.Time `json:"created_at"`
+	AssignmentStatus        *string   `json:"assignment_status"`
+	Funded                  bool      `json:"funded"`
+	FreelancerWalletAddress *string   `json:"freelancer_wallet_address"`
+}
+
 // JobEscrowContext contains the verified parties and terms needed to derive
 // and validate this job's escrow PDA.
 type JobEscrowContext struct {
@@ -442,7 +457,7 @@ func ListJobsByClient(
 	ctx context.Context,
 	conn *sql.DB,
 	clientID string,
-) ([]Job, error) {
+) ([]ClientJob, error) {
 	const query = `
 		SELECT
 			j.id::text,
@@ -452,9 +467,9 @@ func ListJobsByClient(
 			j.description,
 			j.budget_lamports::text,
 			j.created_at,
-			COALESCE(assignment_status.name, ''),
+			assignment_status.name,
 			EXISTS (SELECT 1 FROM funded_jobs fj WHERE fj.job_id = j.id),
-			COALESCE(fw.wallet_address, '')
+			fw.wallet_address
 		FROM jobs j
 		LEFT JOIN job_assignments AS ja ON ja.job_id = j.id
 		LEFT JOIN assignment_statuses AS assignment_status
@@ -471,10 +486,12 @@ func ListJobsByClient(
 	}
 	defer rows.Close()
 
-	jobs := make([]Job, 0)
+	jobs := make([]ClientJob, 0)
 
 	for rows.Next() {
-		var job Job
+		var job ClientJob
+		var assignmentStatus sql.NullString
+		var freelancerWallet sql.NullString
 
 		if err := rows.Scan(
 			&job.ID,
@@ -484,11 +501,17 @@ func ListJobsByClient(
 			&job.Description,
 			&job.BudgetLamports,
 			&job.CreatedAt,
-			&job.AssignmentStatus,
+			&assignmentStatus,
 			&job.Funded,
-			&job.FreelancerWalletAddress,
+			&freelancerWallet,
 		); err != nil {
 			return nil, err
+		}
+		if assignmentStatus.Valid {
+			job.AssignmentStatus = &assignmentStatus.String
+		}
+		if freelancerWallet.Valid {
+			job.FreelancerWalletAddress = &freelancerWallet.String
 		}
 
 		jobs = append(jobs, job)
