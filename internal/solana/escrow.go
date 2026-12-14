@@ -19,7 +19,8 @@ var ErrEscrowTermsMismatch = errors.New("on-chain escrow terms do not match the 
 
 const (
 	EscrowDiscriminator = 8
-	EscrowAccountSize   = 129
+	// 8-byte Anchor discriminator plus EscrowState's 113-byte Borsh layout.
+	EscrowAccountSize = 121
 )
 
 // Status represents the on-chain EscrowState status.

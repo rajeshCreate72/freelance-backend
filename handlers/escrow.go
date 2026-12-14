@@ -7,6 +7,7 @@ import (
 	"freelance-backend/db"
 	"freelance-backend/internal/solana"
 	"freelance-backend/middleware"
+	"log"
 	"net/http"
 	"strconv"
 
@@ -80,7 +81,7 @@ func recordVerifiedFunding(
 	return db.RecordEscrowFunding(r.Context(), conn, job.ID, amount)
 }
 
-// VerifyEscrowFunding persists a funded_jobs row only after RPC confirms the 
+// VerifyEscrowFunding persists a funded_jobs row only after RPC confirms the
 // POST /jobs/{job_id}/escrow/verify-funding
 // canonical escrow PDA contains the exact assigned job terms and is funded.
 func VerifyEscrowFunding(
@@ -122,6 +123,7 @@ func VerifyEscrowFunding(
 				http.Error(w, err.Error(), http.StatusConflict)
 				return
 			}
+			log.Printf("escrow verification failed for job %s: %v", jobID, err)
 			http.Error(w, "Could not verify escrow with Solana RPC", http.StatusBadGateway)
 			return
 		}
